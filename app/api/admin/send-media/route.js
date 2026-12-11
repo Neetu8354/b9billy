@@ -2,6 +2,8 @@ import path from "path";
 import crypto from "crypto";
 import { isAdmin, getAdmin, adminCanAccess, getUserById, addMessage, emit, userCh, ADMIN_CH, userOnline, emitToAdmins } from "@/lib/db";
 import { storeUpload } from "@/lib/media";
+import { remote, remoteOn } from "@/lib/remote";
+import { b2On, b2PublicUrl } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -22,15 +24,34 @@ export async function POST(req) {
   const target = await getUserById(userId);
   if (!admin || !adminCanAccess(admin, target)) return Response.json({ success: false, error: "Not your user" }, { status: 403 });
   const caption = String(fd.get("caption") || "").trim();
-  if (!file || typeof file.arrayBuffer !== "function" || !userId) {
+  const storedName = String(fd.get("stored_name") || "");
+  const provider = String(fd.get("provider") || "");
+  if (!userId || (!storedName && (!file || typeof file.arrayBuffer !== "function"))) {
     return Response.json({ success: false, error: "Bad request" }, { status: 400 });
   }
-  if (file.size > (LIMITS[kind] || LIMITS.image)) {
-    return Response.json({ success: false, error: "File too large" }, { status: 400 });
+  let url;
+  if (storedName) {
+    // file already went browser -> storage via signed URL; the URL is ALWAYS
+    // derived server-side — never trust a client-sent URL
+    if (provider === "b2") {
+      if (!b2On || !/^[\w-]+\/[\da-f]{24}\.[a-z0-9]{1,10}$/i.test(storedName)) {
+        return Response.json({ success: false, error: "Bad stored_name" }, { status: 400 });
+      }
+      url = b2PublicUrl(storedName);
+    } else {
+      if (!remoteOn || !/^[\da-f]{24}\.[a-z0-9]{1,10}$/i.test(storedName)) {
+        return Response.json({ success: false, error: "Bad stored_name" }, { status: 400 });
+      }
+      url = await remote.publicUrl(storedName);
+    }
+  } else {
+    if (file.size > (LIMITS[kind] || LIMITS.image)) {
+      return Response.json({ success: false, error: "File too large" }, { status: 400 });
+    }
+    const ext = EXT[file.type] || path.extname(file.name || "").toLowerCase() || ".bin";
+    const name = crypto.randomBytes(12).toString("hex") + ext;
+    url = await storeUpload(name, Buffer.from(await file.arrayBuffer()), file.type || "application/octet-stream");
   }
-  const ext = EXT[file.type] || path.extname(file.name || "").toLowerCase() || ".bin";
-  const name = crypto.randomBytes(12).toString("hex") + ext;
-  const url = await storeUpload(name, Buffer.from(await file.arrayBuffer()), file.type || "application/octet-stream");
   if (!url) return Response.json({ success: false, error: "Upload failed" }, { status: 500 });
 
   const online = await userOnline(userId);

@@ -2,6 +2,8 @@ import path from "path";
 import crypto from "crypto";
 import { getUser, userIsBlocked, addMessage, emit, userCh, ADMIN_CH, userOnline, adminOnline, maybeAutoReply, emitToAdmins, schedule } from "@/lib/db";
 import { storeUpload } from "@/lib/media";
+import { remote, remoteOn } from "@/lib/remote";
+import { b2On, b2PublicUrl } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -20,15 +22,34 @@ export async function POST(req) {
   const file = fd.get("file");
   const kind = String(fd.get("kind") || "image");
   const caption = String(fd.get("caption") || "").trim();
-  if (!file || typeof file.arrayBuffer !== "function") {
-    return Response.json({ success: false, error: "No file" }, { status: 400 });
+  const storedName = String(fd.get("stored_name") || "");
+  const provider = String(fd.get("provider") || "");
+  let url;
+  if (storedName) {
+    // file already went browser -> storage via signed URL; the URL is ALWAYS
+    // derived server-side — never trust a client-sent URL
+    if (provider === "b2") {
+      if (!b2On || !/^[\w-]+\/[\da-f]{24}\.[a-z0-9]{1,10}$/i.test(storedName)) {
+        return Response.json({ success: false, error: "Bad stored_name" }, { status: 400 });
+      }
+      url = b2PublicUrl(storedName);
+    } else {
+      if (!remoteOn || !/^[\da-f]{24}\.[a-z0-9]{1,10}$/i.test(storedName)) {
+        return Response.json({ success: false, error: "Bad stored_name" }, { status: 400 });
+      }
+      url = await remote.publicUrl(storedName);
+    }
+  } else {
+    if (!file || typeof file.arrayBuffer !== "function") {
+      return Response.json({ success: false, error: "No file" }, { status: 400 });
+    }
+    if (file.size > (LIMITS[kind] || LIMITS.image)) {
+      return Response.json({ success: false, error: "File too large" }, { status: 400 });
+    }
+    const ext = EXT[file.type] || path.extname(file.name || "").toLowerCase() || ".bin";
+    const name = crypto.randomBytes(12).toString("hex") + ext;
+    url = await storeUpload(name, Buffer.from(await file.arrayBuffer()), file.type || "application/octet-stream");
   }
-  if (file.size > (LIMITS[kind] || LIMITS.image)) {
-    return Response.json({ success: false, error: "File too large" }, { status: 400 });
-  }
-  const ext = EXT[file.type] || path.extname(file.name || "").toLowerCase() || ".bin";
-  const name = crypto.randomBytes(12).toString("hex") + ext;
-  const url = await storeUpload(name, Buffer.from(await file.arrayBuffer()), file.type || "application/octet-stream");
   if (!url) return Response.json({ success: false, error: "Upload failed" }, { status: 500 });
 
   const [adm, online] = await Promise.all([adminOnline(), userOnline(u.id)]);

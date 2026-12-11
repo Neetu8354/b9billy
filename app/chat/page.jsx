@@ -416,14 +416,9 @@ export default function ChatPage() {
   };
 
   /* ---------- media ---------- */
-  const uploadMedia = (kind, file, caption) => {
-    if (!file) return;
-    setUpload({ label: kind === "audio" ? "Sending voice…" : "Uploading…", pct: 0 });
-    const fd = new FormData();
-    fd.append("kind", kind);
-    fd.append("file", file);
-    fd.append("caption", caption || "");
-    if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+  /* POST send-media with progress + response handling; `finish` runs the
+     success side-effects */
+  const postMedia = (fd, finish) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/messages/send-media");
     xhr.upload.onprogress = (e) => {
@@ -433,12 +428,8 @@ export default function ChatPage() {
       setUpload((u) => u && { ...u, pct: 96 });
       try {
         const d = JSON.parse(xhr.responseText);
-        if (d?.success) {
-          upsert(d.message);
-          setReplyTo(null);
-          sfx.msgOut();
-          scrollDown(true);
-        } else showToast(d?.error || "Upload failed", "error");
+        if (d?.success) finish(d);
+        else showToast(d?.error || "Upload failed", "error");
       } catch {
         showToast("Upload failed", "error");
       }
@@ -448,9 +439,64 @@ export default function ChatPage() {
     xhr.send(fd);
   };
 
+  const sendMediaMultipart = (kind, file, caption, finish) => {
+    const fd = new FormData();
+    fd.append("kind", kind);
+    fd.append("file", file);
+    fd.append("caption", caption || "");
+    if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+    postMedia(fd, finish);
+  };
+
+  /* browser PUTs the bytes straight to storage (B2/Supabase signed URL), then
+     tells send-media which object landed — the server derives the public URL */
+  const sendMediaSigned = (sign, kind, file, caption, finish) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", sign.signedUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    if (sign.provider !== "b2") xhr.setRequestHeader("x-upsert", "true"); // Supabase-only header
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) setUpload((u) => u && { ...u, pct: Math.round((e.loaded / e.total) * 96) });
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        setUpload(null);
+        showToast("Upload failed", "error");
+        return;
+      }
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("stored_name", sign.name);
+      if (sign.provider) fd.append("provider", sign.provider);
+      fd.append("caption", caption || "");
+      if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
+      postMedia(fd, finish);
+    };
+    xhr.onerror = () => { setUpload(null); showToast("Upload failed", "error"); };
+    xhr.send(file);
+  };
+
+  const uploadMedia = async (kind, file, caption) => {
+    if (!file) return;
+    setUpload({ label: kind === "audio" ? "Sending voice…" : "Uploading…", pct: 0 });
+    const finish = (d) => {
+      upsert(d.message);
+      setReplyTo(null);
+      sfx.msgOut();
+      scrollDown(true);
+    };
+    const sign = await fetch("/api/storage/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, mime: file.type, name: file.name, size: file.size }),
+    }).then((r) => r.json()).catch(() => null);
+    if (sign?.success && sign.signedUrl) sendMediaSigned(sign, kind, file, caption, finish);
+    else sendMediaMultipart(kind, file, caption, finish);
+  };
+
   const pickFile = (kind, file) => {
     if (!file) return;
-    if (file.size > MEDIA_LIMITS[kind]) return showToast(kind === "image" ? "Image > 5MB" : "Video > 50MB", "error");
+    if (file.size > MEDIA_LIMITS[kind]) return showToast(kind === "image" ? "Image > 5MB" : "Video > 200MB", "error");
     setComposer({ kind, file });
   };
 

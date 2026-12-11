@@ -333,7 +333,7 @@ export function ImageViewer({ src, caption, onClose }) {
 }
 
 /* ---------- drag & drop media (WhatsApp-style) ---------- */
-export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024 };
+export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 200 * 1024 * 1024 };
 
 /* FileList -> { items: [{kind, file}], error } — skips non image/video files
    and collects a ready-to-show error for oversize/wrong types */
@@ -347,7 +347,7 @@ export function splitMedia(files) {
       continue;
     }
     if (f.size > MEDIA_LIMITS[kind]) {
-      errors.push(`${f.name || "File"} is over ${kind === "image" ? "5" : "50"}MB`);
+      errors.push(`${f.name || "File"} is over ${Math.round(MEDIA_LIMITS[kind] / 1048576)}MB`);
       continue;
     }
     items.push({ kind, file: f });
