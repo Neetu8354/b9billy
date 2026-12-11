@@ -6,7 +6,7 @@ import { b2On, b2SignUpload, VIDEO_LIMIT_B2 } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-const LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024, audio: 15 * 1024 * 1024 };
+const LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024, audio: 15 * 1024 * 1024, doc: 20 * 1024 * 1024 };
 const EXT = {
   "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
   "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",

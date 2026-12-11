@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fmtTime, fmtDur, callInfo } from "@/lib/client";
+import { fmtTime, fmtDur, fmtSize, callInfo } from "@/lib/client";
 
 /* ---------- ticks ---------- */
 export function Tick({ m }) {
@@ -205,6 +205,30 @@ export function StickerPicker({ onPick }) {
   );
 }
 
+/* ---------- document bubble ---------- */
+const DOC_ICONS = {
+  pdf: "fa-file-pdf", csv: "fa-file-csv", txt: "fa-file-lines", log: "fa-file-lines",
+  doc: "fa-file-word", docx: "fa-file-word", odt: "fa-file-word", rtf: "fa-file-word",
+  xls: "fa-file-excel", xlsx: "fa-file-excel", ods: "fa-file-excel",
+  ppt: "fa-file-powerpoint", pptx: "fa-file-powerpoint", odp: "fa-file-powerpoint",
+  zip: "fa-file-zipper", rar: "fa-file-zipper", "7z": "fa-file-zipper", tar: "fa-file-zipper", gz: "fa-file-zipper",
+};
+export const docIcon = (name) => DOC_ICONS[(name || "").split(".").pop().toLowerCase()] || "fa-file";
+
+export function DocMsg({ url, name, size }) {
+  const ext = (name || "").split(".").pop().toUpperCase();
+  return (
+    <a className="wa-doc" href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
+      <span className="wa-doc-ic"><i className={`fas ${docIcon(name)}`} /></span>
+      <span className="wa-doc-info">
+        <span className="wa-doc-name">{name || "Document"}</span>
+        <span className="wa-doc-meta">{ext || "FILE"}{size ? ` · ${fmtSize(size)}` : ""}</span>
+      </span>
+      <i className="fas fa-download wa-doc-dl" />
+    </a>
+  );
+}
+
 /* ---------- media composer (preview + caption) ---------- */
 export function MediaComposer({ kind, file, onSend, onCancel, sending }) {
   const [caption, setCaption] = useState("");
@@ -226,6 +250,16 @@ export function MediaComposer({ kind, file, onSend, onCancel, sending }) {
       <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: "90vw", maxHeight: "60vh" }}>
         {kind === "video" ? (
           <video src={url} controls playsInline style={{ maxWidth: "100%", maxHeight: "55vh", borderRadius: 8 }} />
+        ) : kind === "doc" ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 12, background: "#1f2c34", borderRadius: 12, padding: "16px 18px", maxWidth: "90vw" }}>
+            <span style={{ width: 44, height: 44, borderRadius: 8, background: "#00a884", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>
+              <i className={`fas ${docIcon(file.name)}`} />
+            </span>
+            <span style={{ minWidth: 0 }}>
+              <div style={{ color: "#e9edef", fontWeight: 600, fontSize: 14, wordBreak: "break-all" }}>{file.name}</div>
+              <div style={{ color: "#8696a0", fontSize: 12, marginTop: 2 }}>{fmtSize(file.size)}</div>
+            </span>
+          </div>
         ) : (
           <img src={url} alt="" style={{ maxWidth: "100%", maxHeight: "55vh", borderRadius: 8 }} />
         )}
@@ -333,19 +367,15 @@ export function ImageViewer({ src, caption, onClose }) {
 }
 
 /* ---------- drag & drop media (WhatsApp-style) ---------- */
-export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 200 * 1024 * 1024 };
+export const MEDIA_LIMITS = { image: 5 * 1024 * 1024, video: 200 * 1024 * 1024, doc: 20 * 1024 * 1024 };
 
-/* FileList -> { items: [{kind, file}], error } — skips non image/video files
-   and collects a ready-to-show error for oversize/wrong types */
+/* FileList -> { items: [{kind, file}], error } — images/videos preview inline,
+   everything else goes as a document; collects errors for oversize files */
 export function splitMedia(files) {
   const items = [];
   const errors = [];
   for (const f of Array.from(files || [])) {
-    const kind = f.type?.startsWith("image/") ? "image" : f.type?.startsWith("video/") ? "video" : null;
-    if (!kind) {
-      errors.push(`${f.name || "File"} isn't an image or video`);
-      continue;
-    }
+    const kind = f.type?.startsWith("image/") ? "image" : f.type?.startsWith("video/") ? "video" : "doc";
     if (f.size > MEDIA_LIMITS[kind]) {
       errors.push(`${f.name || "File"} is over ${Math.round(MEDIA_LIMITS[kind] / 1048576)}MB`);
       continue;

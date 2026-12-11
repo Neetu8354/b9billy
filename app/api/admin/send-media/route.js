@@ -7,7 +7,7 @@ import { b2On, b2PublicUrl } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-const LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024, audio: 15 * 1024 * 1024 };
+const LIMITS = { image: 5 * 1024 * 1024, video: 50 * 1024 * 1024, audio: 15 * 1024 * 1024, doc: 20 * 1024 * 1024 };
 const EXT = {
   "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
   "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
@@ -54,11 +54,14 @@ export async function POST(req) {
   }
   if (!url) return Response.json({ success: false, error: "Upload failed" }, { status: 500 });
 
+  const docName = String(fd.get("doc_name") || file?.name || "file");
+  const docSize = Number(fd.get("doc_size")) || file?.size || 0;
   const online = await userOnline(userId);
   const m = await addMessage(userId, {
     sender: "admin",
     username: "support",
-    message: caption,
+    message: kind === "doc" ? JSON.stringify({ doc: { url, name: docName, size: docSize }, caption }) : caption,
+    type: kind === "doc" ? "doc" : "text",
     image: kind === "image" ? url : null,
     video_file: kind === "video" ? url : null,
     audio_file: kind === "audio" ? url : null,

@@ -6,12 +6,12 @@ import NotifyPrompt from "@/components/NotifyPrompt";
 import VisitBeacon from "@/components/VisitBeacon";
 import { CALL_CSS, CallOverlay, useVoiceCall } from "@/components/CallUI";
 import {
-  Tick, MsgText, StickerMsg, VoicePlayer, CallEventRow,
+  Tick, MsgText, StickerMsg, VoicePlayer, CallEventRow, DocMsg,
   EmojiGrid, StickerPicker, MediaComposer, Sheet, ImageViewer,
   MEDIA_LIMITS, splitMedia, useFileDrop, DropOverlay,
 } from "@/components/ChatBits";
 import {
-  api, fmtTime, fmtDay, fmtAgo, sfx, isSticker, callInfo, avatarFor,
+  api, fmtTime, fmtDay, fmtAgo, sfx, isSticker, callInfo, docInfo, avatarFor,
 } from "@/lib/client";
 
 const CSS = `
@@ -110,6 +110,7 @@ html, body { height:100%; overscroll-behavior:none; }
 .wa-ia-btn.mic { color:#e74c3c; }
 .wa-ia-btn.attach { color:#3498db; }
 .wa-ia-btn.video { color:#9b59b6; }
+.wa-ia-btn.doc { color:#e67e22; }
 .wa-ia-btn.recording { background:#e74c3c; color:#fff; animation:waPulse 1s infinite; }
 @keyframes waPulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.08)} }
 
@@ -127,6 +128,12 @@ html, body { height:100%; overscroll-behavior:none; }
 .wa-img { max-width:220px; max-height:220px; width:100%; height:auto; border-radius:6px; margin-top:4px; display:block; cursor:pointer; object-fit:cover; }
 .wa-vid { max-width:240px; max-height:240px; width:100%; border-radius:6px; margin-top:4px; display:block; }
 .wa-audio { margin-top:4px; max-width:230px; }
+.wa-doc { display:flex; align-items:center; gap:10px; background:rgba(0,0,0,0.06); border-radius:9px; padding:8px 10px; margin:2px 0 4px; min-width:210px; max-width:300px; text-decoration:none; color:inherit; }
+.wa-doc-ic { width:36px; height:36px; border-radius:8px; background:#c23a10; color:#fff; display:flex; align-items:center; justify-content:center; font-size:15px; flex-shrink:0; }
+.wa-doc-info { flex:1; min-width:0; }
+.wa-doc-name { display:block; font-size:13.5px; font-weight:600; color:#111b21; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wa-doc-meta { display:block; font-size:11.5px; color:#667781; margin-top:1px; }
+.wa-doc-dl { color:#8696a0; font-size:15px; flex-shrink:0; }
 
 .wa-viewer { position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; flex-direction:column; cursor:zoom-out; }
 .wa-viewer img { max-width:92vw; max-height:82vh; border-radius:10px; box-shadow:0 8px 40px rgba(0,0,0,.5); }
@@ -197,6 +204,7 @@ export default function ChatPage() {
   const taRef = useRef(null);
   const imgRef = useRef(null);
   const vidRef = useRef(null);
+  const docRef = useRef(null);
   const recRef = useRef(null); // {mr, chunks, started}
   const typingSent = useRef(0);
   const typingStop = useRef(null);
@@ -444,6 +452,7 @@ export default function ChatPage() {
     fd.append("kind", kind);
     fd.append("file", file);
     fd.append("caption", caption || "");
+    if (kind === "doc") { fd.append("doc_name", file.name); fd.append("doc_size", String(file.size)); }
     if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
     postMedia(fd, finish);
   };
@@ -469,6 +478,7 @@ export default function ChatPage() {
       fd.append("stored_name", sign.name);
       if (sign.provider) fd.append("provider", sign.provider);
       fd.append("caption", caption || "");
+      if (kind === "doc") { fd.append("doc_name", file.name); fd.append("doc_size", String(file.size)); }
       if (replyTo) fd.append("reply_to", JSON.stringify(replyTo.id));
       postMedia(fd, finish);
     };
@@ -496,7 +506,7 @@ export default function ChatPage() {
 
   const pickFile = (kind, file) => {
     if (!file) return;
-    if (file.size > MEDIA_LIMITS[kind]) return showToast(kind === "image" ? "Image > 5MB" : "Video > 200MB", "error");
+    if (file.size > MEDIA_LIMITS[kind]) return showToast(`${kind === "image" ? "Image" : kind === "video" ? "Video" : "File"} > ${Math.round(MEDIA_LIMITS[kind] / 1048576)}MB`, "error");
     setComposer({ kind, file });
   };
 
@@ -568,7 +578,7 @@ export default function ChatPage() {
   const msgActions = menuFor
     ? [
         { label: "Reply", icon: "fas fa-reply", onClick: () => { setReplyTo(menuFor); setEditing(null); setTimeout(() => taRef.current?.focus(), 60); } },
-        menuFor.message
+        menuFor.message && menuFor.type !== "doc"
           ? {
               label: "Copy",
               icon: "far fa-copy",
@@ -578,7 +588,7 @@ export default function ChatPage() {
               },
             }
           : null,
-        menuFor.sender === "user" && menuFor.message && !isSticker(menuFor.message) && menuFor.type !== "call"
+        menuFor.sender === "user" && menuFor.message && !isSticker(menuFor.message) && menuFor.type !== "call" && menuFor.type !== "doc"
           ? {
               label: "Edit",
               icon: "fas fa-pen",
@@ -640,7 +650,8 @@ export default function ChatPage() {
         continue;
       }
       const sticker = isSticker(m.message);
-      const plain = m.message && !sticker && !m.image && !m.video_file && !m.audio_file;
+      const doc = docInfo(m.message);
+      const plain = m.message && !sticker && !doc && !m.image && !m.video_file && !m.audio_file;
       const replySrc = m.reply_to != null ? msgs.find((x) => x.id === m.reply_to) : null;
       out.push(
         <div key={m.id} className={`wa-msg-row ${side} ${tail ? "tail" : ""}`} data-mid={m.id} data-read={m.read_at ? 1 : 0}>
@@ -662,7 +673,12 @@ export default function ChatPage() {
                 <div className="wa-reply-text">{replySrc ? prev(replySrc) : m.reply_preview || "Message"}</div>
               </div>
             )}
-            {sticker ? (
+            {doc ? (
+              <>
+                <DocMsg url={doc.url} name={doc.name} size={doc.size} />
+                {doc.caption ? <MsgText text={doc.caption} /> : null}
+              </>
+            ) : sticker ? (
               <StickerMsg text={m.message} />
             ) : m.message ? (
               <>
@@ -816,6 +832,9 @@ export default function ChatPage() {
               <button className="wa-ia-btn video" title="Video" onClick={() => vidRef.current?.click()}>
                 <i className="fas fa-video" />
               </button>
+              <button className="wa-ia-btn doc" title="Document" onClick={() => docRef.current?.click()}>
+                <i className="fas fa-file-arrow-up" />
+              </button>
             </div>
             <div className="wa-input-wrap" onClick={(e) => e.stopPropagation()}>
               <textarea
@@ -852,6 +871,7 @@ export default function ChatPage() {
 
         <input ref={imgRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile("image", f); }} />
         <input ref={vidRef} type="file" accept="video/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile("video", f); }} />
+        <input ref={docRef} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile("doc", f); }} />
 
         {composer && (
           <MediaComposer
@@ -890,6 +910,8 @@ function prev(m) {
   if (!m) return "";
   if (isSticker(m.message)) return "✨ Sticker";
   if (m.type === "call") return "📞 Voice call";
+  const d = docInfo(m.message);
+  if (d) return `📄 ${d.name || "Document"}`;
   if (m.image) return "📷 Photo";
   if (m.video_file) return "🎥 Video";
   if (m.audio_file) return "🎤 Voice message";
